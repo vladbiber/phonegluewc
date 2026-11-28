@@ -65,4 +65,11 @@ Page {
         onTapped: S.save(["set", "config", "xwayland", S.config.xwayland === "off" ? "on" : "off"])
         Toggle { on: S.config.xwayland !== "off" }
     }
+    Section { text: "Floating windows" }
+    RowItem {
+        label: "Move and resize by the edges"
+        sub: "Drag the top strip to move, the lower right corner to resize. In the overview, hold a window to move it, pinch to resize"
+        onTapped: S.save(["set", "config", "float_handles", S.config.float_handles === "on" ? "off" : "on"])
+        Toggle { on: S.config.float_handles === "on" }
+    }
 }

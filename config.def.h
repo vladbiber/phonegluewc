@@ -38,6 +38,7 @@ static float scroll_colfrac                = 0.5f; /* default column width in th
 static int default_layout                  = LtBSP; /* layout new monitors start in: LtBSP, LtScroll or LtDrift */
 static int remember_layout                 = 1;     /* reopen in the layout the last session ended in */
 static int start_in_overview               = 0;     /* open the session on the overview */
+static int float_handles                   = 0;     /* drag a floating window by its top strip, resize it by its lower right corner */
 /* drift layout - driftwm-style infinite canvas */
 static int drift_snap                      = 24;    /* edge snapping distance, in canvas pixels */
 static int drift_nudge                     = 20;    /* pixels a window moves per keyboard nudge */

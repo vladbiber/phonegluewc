@@ -92,11 +92,10 @@
 #include "util.h"
 #include "dwl-ipc-unstable-v2-protocol.h"
 
-/* a phone has no pointer to draw, and this keeps the cursor theme out of memory; the laptop window needs one
- * shortcut: a USB mouse moves an invisible pointer, draw one if that ever matters */
-static int mouse_finger;
+/* a phone draws a pointer only while a real mouse moves it; a touch hides it again */
+static int mouse_finger, cursor_on;
 #define wlr_cursor_set_xcursor(cur, mgr, name) \
-	(mouse_finger ? (wlr_cursor_set_xcursor)(cur, mgr, name) : wlr_cursor_unset_image(cur))
+	(mouse_finger || cursor_on ? (wlr_cursor_set_xcursor)(cur, mgr, name) : wlr_cursor_unset_image(cur))
 
 /* macros */
 #define MAX(A, B)               ((A) > (B) ? (A) : (B))
@@ -851,7 +850,7 @@ static int touch_gesture; /* 1 swiping, 2 ended and waiting for all fingers to l
 static double touch_gdx, touch_gdy;
 /* the finger owned by the pill or the overview; mode 0 is undecided.
  * pill: 1 the overview follows, 2 dismisses a shell surface.
- * overview: 1 the cards follow, 2 carries a window, 3 does nothing. */
+ * overview: 1 the cards follow, 2 carries a window, 3 does nothing, 7 moves or pinches a floating window. */
 static struct {
 	int32_t id;
 	int mode;
@@ -937,6 +936,12 @@ static struct {
 	float dy, from, to;
 } card_close;
 static struct wl_event_source *card_close_timer;
+/* a held floating window: one finger moves it on its workspace, a second one pinches its size */
+static struct {
+	Client *c;
+	struct wlr_box g0;
+	double s, x0, y0, d0;
+} fgrab;
 static Client *overview_drag_client;
 /* an app icon carried instead of a window: its command, split by 0x1f */
 static char *overview_drag_cmd, *overview_drag_dir;
@@ -1062,6 +1067,7 @@ static KeyboardGroup *super_group;
 static unsigned int cursor_mode;
 static Client *grabc;
 static int grabcx, grabcy; /* client-relative */
+static int grabrx, grabry; /* a touch resize: how far inside the corner the finger landed */
 static double grab_startx; /* cursor x at the start of a resize or canvas pan */
 static double grab_starty; /* cursor y at the start of a resize or canvas pan */
 static float grab_wfrac;   /* column width when the resize started */
@@ -4494,6 +4500,7 @@ buttonpress(struct wl_listener *listener, void *data)
 			}
 			cursor_mode = CurNormal;
 			grabc = NULL;
+			grabrx = grabry = 0;
 			grabm = NULL;
 			bsp_grabh = bsp_grabv = NULL;
 			return;
@@ -4931,9 +4938,31 @@ createidleinhibitor(struct wl_listener *listener, void *data)
 	checkidleinhibitor(NULL);
 }
 
+static int hwkbds; /* keyboards with letters: the on-screen one stays down while any is plugged in */
+
+static void
+hwkbdgone(struct wl_listener *listener, void *data)
+{
+	hwkbds--;
+	wl_list_remove(&listener->link);
+	free(listener);
+}
+
 void
 createkeyboard(struct wlr_keyboard *keyboard)
 {
+	struct libinput_device *dev;
+
+	/* power and volume keys are keyboards too; only one with letters counts */
+	if (wlr_input_device_is_libinput(&keyboard->base)
+			&& (dev = wlr_libinput_get_device_handle(&keyboard->base))
+			&& libinput_device_keyboard_has_key(dev, KEY_A) > 0) {
+		struct wl_listener *l = ecalloc(1, sizeof(*l));
+
+		hwkbds++;
+		l->notify = hwkbdgone;
+		wl_signal_add(&keyboard->base.events.destroy, l);
+	}
 	/* Set the keymap to match the group keymap */
 	wlr_keyboard_set_keymap(keyboard, kb_group->wlr_group->keyboard.keymap);
 
@@ -6411,7 +6440,7 @@ static void
 imactivate(TextInput *ti)
 {
 	active_text_input = ti;
-	if (!input_method)
+	if (!input_method || hwkbds)
 		return;
 	wlr_input_method_v2_send_activate(input_method);
 	imsendstate(ti);
@@ -6442,7 +6471,7 @@ textinputcommit(struct wl_listener *listener, void *data)
 {
 	TextInput *ti = wl_container_of(listener, ti, commit);
 
-	if (active_text_input == ti && input_method)
+	if (active_text_input == ti && input_method && !hwkbds)
 		imsendstate(ti);
 }
 
@@ -9397,6 +9426,11 @@ motionnotify(uint32_t time, struct wlr_input_device *device, double dx, double d
 
 	if (device)
 		barhover();
+	if (device && device->type == WLR_INPUT_DEVICE_POINTER && !cursor_on) {
+		cursor_on = 1;
+		wlr_cursor_set_xcursor(cursor, cursor_mgr, "default");
+		wlr_seat_pointer_notify_clear_focus(seat); /* the client sets its own image again on enter */
+	}
 	/* Find the client under the pointer and send the event along. */
 	xytonode(cursor->x, cursor->y, &surface, &c, NULL, &sx, &sy);
 
@@ -9460,7 +9494,7 @@ motionnotify(uint32_t time, struct wlr_input_device *device, double dx, double d
 		return;
 	} else if (cursor_mode == CurResize) {
 		resize(grabc, (struct wlr_box){.x = grabc->geom.x, .y = grabc->geom.y,
-			.width = (int)round(cursor->x) - grabc->geom.x, .height = (int)round(cursor->y) - grabc->geom.y}, 1);
+			.width = (int)round(cursor->x) - grabc->geom.x + grabrx, .height = (int)round(cursor->y) - grabc->geom.y + grabry}, 1);
 		return;
 	} else if (cursor_mode == CurDragTile) {
 		if (grabc)
@@ -10515,7 +10549,11 @@ setcursor(struct wl_listener *listener, void *data)
 	 * use the provided surface as the cursor image. It will set the
 	 * hardware cursor on the output that it's currently on and continue to
 	 * do so as the cursor moves between outputs. */
-	if (!mouse_finger && event->seat_client == seat->pointer_state.focused_client)
+	if (mouse_finger || event->seat_client != seat->pointer_state.focused_client)
+		return;
+	if (cursor_on)
+		wlr_cursor_set_surface(cursor, event->surface, event->hotspot_x, event->hotspot_y);
+	else
 		wlr_cursor_unset_image(cursor);
 }
 
@@ -11849,6 +11887,8 @@ readconfig(void)
 				cfgaddbind(&runnormalkeys, &nrunnormalkeys, mods, sym, func, arg);
 		} else if (!strcmp(k, "remember_layout")) {
 			remember_layout = !strcmp(v, "true") || !strcmp(v, "1");
+		} else if (!strcmp(k, "float_handles")) {
+			float_handles = !strcmp(v, "true") || !strcmp(v, "1") || !strcmp(v, "on");
 		} else if (!strcmp(k, "start_in_overview")) {
 			start_in_overview = !strcmp(v, "true") || !strcmp(v, "1");
 		} else if (!strcmp(k, "layout")) {
@@ -12974,6 +13014,8 @@ unmapnotify(struct wl_listener *listener, void *data)
 		card_close.c = NULL;
 		wl_event_source_timer_update(card_close_timer, 0);
 	}
+	if (c == fgrab.c)
+		fgrab.c = NULL;
 	if (c == overview_drag_client) {
 		overview_drag_client = NULL;
 		overview_dragging = 0;
@@ -14041,6 +14083,61 @@ gridend(uint32_t time, int cancelled)
 	return 0;
 }
 
+static int
+floatgrabstart(void)
+{
+	struct wlr_box box;
+	Client *c = finger.settled ? overviewclientat(finger.m, finger.x0, finger.y0, NULL, &box) : NULL;
+
+	if (!c || !c->isfloating || c->isfullscreen || c->geom.width <= 0)
+		return 0;
+	fgrab.c = c;
+	fgrab.s = (double)box.width / c->geom.width;
+	fgrab.d0 = 0.0;
+	fgrab.g0 = c->geom;
+	fgrab.x0 = finger.x;
+	fgrab.y0 = finger.y;
+	finger.mode = 7;
+	return 1;
+}
+
+static void
+floatgrabupdate(void)
+{
+	Client *c = fgrab.c;
+	struct wlr_box g;
+	double r = 1.0;
+
+	if (!c || !c->mon || fgrab.s <= 0.0)
+		return;
+	/* a finger landing or lifting starts over from where the window is now */
+	if ((touch_n >= 2) != (fgrab.d0 > 0.0)) {
+		fgrab.d0 = touch_n >= 2 ? MAX(1.0, hypot(touch_pts[0].x - touch_pts[1].x, touch_pts[0].y - touch_pts[1].y)) : 0.0;
+		fgrab.g0 = c->geom;
+		fgrab.x0 = finger.x;
+		fgrab.y0 = finger.y;
+	}
+	if (fgrab.d0 > 0.0)
+		r = hypot(touch_pts[0].x - touch_pts[1].x, touch_pts[0].y - touch_pts[1].y) / fgrab.d0;
+	g.width = MIN(c->mon->w.width, MAX(120, (int)round(fgrab.g0.width * r)));
+	g.height = MIN(c->mon->w.height, MAX(120, (int)round(fgrab.g0.height * r)));
+	g.x = (int)round(fgrab.g0.x + (fgrab.g0.width - g.width) / 2.0 + (finger.x - fgrab.x0) / fgrab.s);
+	g.y = (int)round(fgrab.g0.y + (fgrab.g0.height - g.height) / 2.0 + (finger.y - fgrab.y0) / fgrab.s);
+	resize(c, g, 0);
+	overviewbuild();
+}
+
+/* a second finger on a held floating window pinches it instead of ending the swipe */
+static int
+floatgrabpinch(uint32_t time)
+{
+	if (touch_gesture != 4 || touch_n != 2)
+		return 0;
+	if (finger.mode == 7)
+		return 1;
+	return finger.mode == 0 && !finger.moved && time - finger.t0 >= 300 && floatgrabstart();
+}
+
 /* sideways turns the cards however slowly, up closes, and only a finger that
  * stayed put first picks the window up with the overview's own drag */
 static void
@@ -14051,12 +14148,18 @@ carouselupdate(void)
 	double dx = finger.x - finger.x0, dy = finger.y - finger.y0;
 	int i;
 
+	if (finger.mode == 0 && !finger.moved && hypot(dx, dy) >= CARD_HOLD_SLOP)
+		finger.moved = finger.time;
+	if (finger.mode == 0 && hypot(dx, dy) >= 10.0 && finger.moved - finger.t0 >= 300)
+		floatgrabstart();
+	if (finger.mode == 7) {
+		floatgrabupdate();
+		return;
+	}
 	if (GRIDLT(m)) {
 		gridupdate();
 		return;
 	}
-	if (finger.mode == 0 && !finger.moved && hypot(dx, dy) >= CARD_HOLD_SLOP)
-		finger.moved = finger.time;
 	if (finger.mode == 0 && hypot(dx, dy) >= 10.0) {
 		Client *c = overviewclientat(m, finger.x0, finger.y0, NULL, NULL);
 		int held = finger.moved - finger.t0 >= 300;
@@ -14119,6 +14222,10 @@ carouselend(uint32_t time, int cancelled)
 	double vel = time - finger.time > VEL_WINDOW ? 0.0 : finger.velx;
 	double span;
 
+	if (finger.mode == 7) {
+		fgrab.c = NULL;
+		return;
+	}
 	if (GRIDLT(m) && gridend(time, cancelled))
 		return;
 	if (finger.mode == 2) {
@@ -14245,6 +14352,9 @@ homehold(void *data)
 	return 0;
 }
 
+#define FLOAT_BAR 36 /* float_handles: this strip at the top of a floating window moves it */
+#define FLOAT_CORNER 48 /* and this square in its lower right corner resizes it */
+
 /* hands a finger to whatever is under it */
 static void
 touchroute(TouchPoint *p, uint32_t time, int first, double lx, double ly)
@@ -14279,6 +14389,25 @@ touchroute(TouchPoint *p, uint32_t time, int first, double lx, double ly)
 			finger.m->overview_animating = 0;
 			finger.caught = !tail;
 		}
+		return;
+	}
+	if (first && float_handles && c && c->isfloating && !c->isfullscreen && !overview_visible && !locked
+			&& wlr_box_contains_point(&c->geom, lx, ly)
+			&& (ly < c->geom.y + FLOAT_BAR || (lx >= c->geom.x + c->geom.width - FLOAT_CORNER
+				&& ly >= c->geom.y + c->geom.height - FLOAT_CORNER))) {
+		int corner = ly >= c->geom.y + FLOAT_BAR;
+
+		touch_emu = p->id;
+		selmon = c->mon;
+		focusclient(c, 1);
+		touchpointermove(time, lx, ly);
+		grabc = c;
+		grabcx = (int)round(lx) - c->geom.x;
+		grabcy = (int)round(ly) - c->geom.y;
+		cursor_mode = corner ? CurResize : CurMove;
+		/* the corner grows from under the finger, not from the window edge */
+		grabrx = corner ? c->geom.x + c->geom.width - (int)round(lx) : 0;
+		grabry = corner ? c->geom.y + c->geom.height - (int)round(ly) : 0;
 		return;
 	}
 	if (surface && !overview_button_swallow
@@ -14397,6 +14526,10 @@ touchdown(struct wl_listener *listener, void *data)
 		return;
 	wlr_idle_notifier_v1_notify_activity(idle_notifier, seat);
 	kbdactive();
+	if (cursor_on && !mouse_finger) {
+		cursor_on = 0;
+		wlr_cursor_unset_image(cursor);
+	}
 	if (!(p = touchfind(event->touch_id))) {
 		if (touch_n == LENGTH(touch_pts))
 			return;
@@ -14413,6 +14546,8 @@ touchdown(struct wl_listener *listener, void *data)
 		barset(0);
 	else if (bar_shown)
 		wl_event_source_timer_update(bar_timer, 0);
+	if (floatgrabpinch(event->time_msec))
+		return;
 	/* a second finger means this is not a swipe of the cards */
 	if (touch_gesture == 4) {
 		carouselend(event->time_msec, 1);

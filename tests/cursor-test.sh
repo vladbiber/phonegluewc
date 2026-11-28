@@ -1,6 +1,6 @@
 #!/bin/sh
 # Runs the laptop window nested in a private compositor and reads the pointer image it asks its parent for:
-# it must keep one through move, press and release, and a phone build must never ask for one.
+# it must keep one through move, press and release, and a phone build shows one once a real mouse moves.
 set -u
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 W=$(mktemp -d "${TMPDIR:-/tmp}/phonegluewc-cursor.XXXXXX")
@@ -52,7 +52,7 @@ echo "     requests with no image in the whole laptop run: $n"
 kill "$INNER"; sleep 0.5
 
 window
-ptr abs 0.5 0.5; ptr abs 0.5 0.55; ptr press; ptr release; ptr abs 0.4 0.4; check "phone after a click" hidden
+ptr abs 0.5 0.5; ptr abs 0.5 0.55; ptr press; ptr release; ptr abs 0.4 0.4; check "phone with a mouse" visible
 kill "$INNER" "$HOLD"; sleep 0.5
 comp_stop
 [ "$fails" = 0 ] && echo PASS || { echo "FAILED $fails"; exit 1; }

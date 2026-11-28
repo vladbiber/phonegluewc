@@ -25,15 +25,17 @@ Item {
     readonly property bool overMenu: Phone.menuOpen && !Phone.lockOpen
     // bare home or lock: the top eighth of the wallpaper picks the ink
     WallLuma { id: wall; wallpaper: Screens.wallpaperOf(Phone.lockOpen ? "lock" : "home", Screens.active(Phone.lockOpen ? "lock" : "home")); to: 0.125 }
-    readonly property bool light: onApp && 0.299 * appColor.r + 0.587 * appColor.g + 0.114 * appColor.b > 0.6 || overMenu && Phone.light
+    // landscape: the bar floats over the app on a see-through strip
+    property bool glass: false
+    readonly property bool light: !glass && onApp && 0.299 * appColor.r + 0.587 * appColor.g + 0.114 * appColor.b > 0.6 || overMenu && Phone.light
             || !onApp && !overMenu && !Phone.overview && wall.light
     readonly property color ink: light ? "#141414" : Phone.white
     readonly property int fade: Phone.conf.animations !== "off" ? 150 : 0
     Rectangle {
         anchors.fill: parent
         // over the menu with a wallpaper the menu's sheet runs on under the bar; solid without one
-        color: !root.overMenu ? root.appColor : Phone.wallpaper === "" ? Phone.bg : Phone.light ? Qt.rgba(1, 1, 1, 0.5) : Qt.rgba(0, 0, 0, 0.45)
-        opacity: root.onApp || root.overMenu && Phone.wallpaper === "" ? 1 : 0
+        color: root.glass ? Qt.rgba(0, 0, 0, 0.35) : !root.overMenu ? root.appColor : Phone.wallpaper === "" ? Phone.bg : Phone.light ? Qt.rgba(1, 1, 1, 0.5) : Qt.rgba(0, 0, 0, 0.45)
+        opacity: root.glass || root.onApp || root.overMenu && Phone.wallpaper === "" ? 1 : 0
         Behavior on color { ColorAnimation { duration: root.fade } }
         Behavior on opacity { NumberAnimation { duration: root.fade } }
     }

@@ -143,6 +143,8 @@ static int ft_tick(void *data)
 		reloadconfig(NULL);
 	} else if (line[0] == 's') {
 		togglefullscreen(NULL);
+	} else if (line[0] == 'v') {
+		togglefloating(NULL);
 	} else if (line[0] == 'k') {
 		if (shell_pid > 0)
 			kill(shell_pid, SIGKILL);
