@@ -153,4 +153,15 @@ Page {
         Btn { text: "+"; onTapped: root.setSleep(root.sleepAfter + 1) }
     }
     Note { text: "The screen stays on while music or a video plays." }
+    Section { text: "When the screen turns off" }
+    Chips {
+        options: [{ value: "deep", label: "Deep sleep" }, { value: "connected", label: "Stay connected" }, { value: "awake", label: "Keep running" }]
+        current: ["deep", "awake"].includes(S.config.screen_off) ? S.config.screen_off : "connected"
+        onPicked: v => S.save(["set", "config", "screen_off", v])
+    }
+    Note {
+        text: S.config.screen_off === "deep" ? "Like closing a laptop lid: after a minute the phone sleeps and uses almost no battery. Calls and the power button wake it, other notifications wait."
+            : S.config.screen_off === "awake" ? "Only the screen goes dark: games, videos and downloads carry on as if it were on. Uses the most battery."
+            : "Apps pause, but Wi-Fi and mobile data stay on, so messages and notifications still arrive."
+    }
 }

@@ -1,0 +1,10 @@
+#!/bin/sh
+# Android init reads androidboot.mode from the host cmdline; after a power-on by charger it is "charger"
+# and Android stops before booting, so the container gets a copy with the normal mode
+CFG=/var/lib/waydroid/lxc/waydroid/config
+OUT=/var/lib/waydroid/cmdline
+sed 's/androidboot\.mode=charger/androidboot.mode=normal/' /proc/cmdline >"$OUT"
+LINE="lxc.mount.entry = $OUT proc/cmdline none bind 0 0"
+sed -i "\#proc/cmdline#d" "$CFG" 2>/dev/null
+[ -f "$CFG" ] && ! grep -qxF "$LINE" "$CFG" && printf '%s\n' "$LINE" >>"$CFG"
+exit 0

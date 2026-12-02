@@ -1116,6 +1116,8 @@ static struct wl_listener new_xdg_decoration = {.notify = createdecoration};
 static struct wl_listener new_layer_surface = {.notify = createlayersurface};
 static struct wl_listener output_mgr_apply = {.notify = outputmgrapply};
 static struct wl_listener output_mgr_test = {.notify = outputmgrtest};
+static int awake_off; /* screen_off = awake: apps keep running behind a dark screen */
+static struct wl_event_source *awake_timer;
 static struct wl_listener output_power_mgr_set_mode = {.notify = powermgrsetmode};
 static struct wl_listener request_cursor = {.notify = setcursor};
 static struct wl_listener request_set_psel = {.notify = setpsel};
@@ -2126,7 +2128,7 @@ arrange(Monitor *m)
 			int render = vis || (c->anim.workspace && c->anim.hide) || wsdragshows(c);
 			wlr_scene_node_set_enabled(&c->scene->node, render);
 			/* behind the lock nobody sees it either */
-			client_set_suspended(c, !vis || locked);
+			client_set_suspended(c, !vis || (locked && !(awake_off && m->asleep)));
 			if (vis) {
 				applyeffects(c); /* the corners follow how many windows share the workspace */
 				clientclip(c); /* and the crop hides again the border pieces applyeffects enabled */
@@ -9790,6 +9792,29 @@ screendark(Monitor *m)
 	return m->asleep || (screenfade.m == m && !screenfade.on);
 }
 
+/* screen_off = awake: wlroots draws nothing on a dark output, so the shown windows get their frames from here */
+static int
+awakeframes(void *data)
+{
+	Monitor *m;
+	Client *c;
+	struct timespec now;
+	int dark = 0;
+
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	wl_list_for_each(m, &mons, link) {
+		if (!m->asleep)
+			continue;
+		dark = 1;
+		wl_list_for_each(c, &clients, link)
+			if (c->mon == m && VISIBLEON(c, m) && client_surface(c)->mapped)
+				wlr_surface_for_each_surface(client_surface(c), overviewframedone, &now);
+	}
+	if (dark && awake_off)
+		wl_event_source_timer_update(awake_timer, 16);
+	return 0;
+}
+
 static void
 screenset(Monitor *m, int on)
 {
@@ -9810,7 +9835,12 @@ screenset(Monitor *m, int on)
 	/* nobody sees them: apps stop drawing until arrange() says otherwise at the wake */
 	wl_list_for_each(c, &clients, link)
 		if (c->mon == m)
-			client_set_suspended(c, 1);
+			client_set_suspended(c, !awake_off || !VISIBLEON(c, m));
+	if (awake_off) {
+		if (!awake_timer)
+			awake_timer = wl_event_loop_add_timer(event_loop, awakeframes, NULL);
+		wl_event_source_timer_update(awake_timer, 16);
+	}
 	/* dark means locked, so the next wake has no frame of what was open */
 	lockengage(5000);
 }
@@ -11887,6 +11917,8 @@ readconfig(void)
 				cfgaddbind(&runnormalkeys, &nrunnormalkeys, mods, sym, func, arg);
 		} else if (!strcmp(k, "remember_layout")) {
 			remember_layout = !strcmp(v, "true") || !strcmp(v, "1");
+		} else if (!strcmp(k, "screen_off")) {
+			awake_off = !strcmp(v, "awake");
 		} else if (!strcmp(k, "float_handles")) {
 			float_handles = !strcmp(v, "true") || !strcmp(v, "1") || !strcmp(v, "on");
 		} else if (!strcmp(k, "start_in_overview")) {

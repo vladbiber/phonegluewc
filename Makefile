@@ -22,7 +22,7 @@ MSGLIBS   = `$(PKG_CONFIG) --libs wayland-client` $(LIBS)
 all: phonegluewc phonegluewc-msg phonecamera phonepin keyboard/phonekbd screentext/phonetext
 
 check: phonegluewc
-	sh -n install.sh phonegluewc-session phonegluewc-backlight phonegluewc-sensor tests/drm-test.sh settings/phonesettings settings/pset gallery/phonegallery gallery/phonegallery-android-apply waydroid/phone-waydroid-idle
+	sh -n install.sh phonegluewc-session phonegluewc-backlight phonegluewc-sensor tests/drm-test.sh settings/phonesettings settings/pset gallery/phonegallery gallery/phonegallery-android-apply waydroid/phone-waydroid-idle waydroid/phone-waydroid-cmdline power/phone-autosuspend
 	PHONEGALLERY_USER=$${USER:-root} python3 gallery/phonegallery-android --selfcheck >/dev/null 2>&1
 	python3 gallery/phonegallery-albums --selfcheck
 	$(MAKE) -C tests
@@ -183,6 +183,12 @@ install: phonegluewc phonegluewc-msg phonecamera phonepin keyboard/phonekbd scre
 	chmod 755 $(DESTDIR)$(PREFIX)/bin/phonekbd $(DESTDIR)$(PREFIX)/bin/phonekbd-lang
 	cp -f waydroid/phone-waydroid-idle $(DESTDIR)$(PREFIX)/bin
 	chmod 755 $(DESTDIR)$(PREFIX)/bin/phone-waydroid-idle
+	cp -f waydroid/phone-waydroid-cmdline power/phone-autosuspend $(DESTDIR)$(PREFIX)/bin
+	chmod 755 $(DESTDIR)$(PREFIX)/bin/phone-waydroid-cmdline $(DESTDIR)$(PREFIX)/bin/phone-autosuspend
+	mkdir -p $(DESTDIR)/etc/systemd/system/waydroid-container.service.d $(DESTDIR)/etc/systemd/system/multi-user.target.wants
+	printf '[Service]\nExecStartPre=-$(PREFIX)/bin/phone-waydroid-cmdline\n' > $(DESTDIR)/etc/systemd/system/waydroid-container.service.d/phone-cmdline.conf
+	printf '[Unit]\nDescription=Suspend the phone after the screen has been off a while, when screen_off = deep\n[Service]\nExecStart=$(PREFIX)/bin/phone-autosuspend\nRestart=always\n[Install]\nWantedBy=multi-user.target\n' > $(DESTDIR)/etc/systemd/system/phone-autosuspend.service
+	ln -sf /etc/systemd/system/phone-autosuspend.service $(DESTDIR)/etc/systemd/system/multi-user.target.wants/phone-autosuspend.service
 	mkdir -p $(DESTDIR)/etc/systemd/user
 	cp -f waydroid/phone-waydroid-idle.service waydroid/phone-waydroid-idle.timer $(DESTDIR)/etc/systemd/user
 	mkdir -p $(DESTDIR)/etc/systemd/user/timers.target.wants
@@ -204,7 +210,8 @@ install: phonegluewc phonegluewc-msg phonecamera phonepin keyboard/phonekbd scre
 uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/phonegluewc $(DESTDIR)$(PREFIX)/bin/phonegluewc-session $(DESTDIR)$(PREFIX)/bin/phonegluewc-sensor \
 		$(DESTDIR)$(PREFIX)/bin/phonegluewc-msg $(DESTDIR)$(PREFIX)/bin/phonecamera $(DESTDIR)$(PREFIX)/bin/phonepin $(DESTDIR)$(PREFIX)/bin/phonegluewc-hyprctl \
-		$(DESTDIR)$(PREFIX)/bin/phonekbd $(DESTDIR)$(PREFIX)/bin/phonekbd-lang $(DESTDIR)$(PREFIX)/bin/phone-waydroid-idle \
+		$(DESTDIR)$(PREFIX)/bin/phonekbd $(DESTDIR)$(PREFIX)/bin/phonekbd-lang $(DESTDIR)$(PREFIX)/bin/phone-waydroid-idle $(DESTDIR)$(PREFIX)/bin/phone-waydroid-cmdline $(DESTDIR)$(PREFIX)/bin/phone-autosuspend \
+		$(DESTDIR)/etc/systemd/system/waydroid-container.service.d/phone-cmdline.conf $(DESTDIR)/etc/systemd/system/phone-autosuspend.service $(DESTDIR)/etc/systemd/system/multi-user.target.wants/phone-autosuspend.service \
 		$(DESTDIR)/etc/systemd/user/phone-waydroid-idle.service $(DESTDIR)/etc/systemd/user/phone-waydroid-idle.timer $(DESTDIR)/etc/systemd/user/timers.target.wants/phone-waydroid-idle.timer $(DESTDIR)$(PREFIX)/bin/phonetext $(DESTDIR)$(PREFIX)/bin/phonetext-translate \
 		$(DESTDIR)$(PREFIX)/bin/phonesettings $(DESTDIR)$(DATADIR)/applications/phonesettings.desktop \
 		$(DESTDIR)$(PREFIX)/bin/phonegallery-android $(DESTDIR)/etc/sudoers.d/phonegallery-android \

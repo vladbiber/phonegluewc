@@ -58,6 +58,12 @@ Page {
             onTapped: S.save(["pinned"].concat(root.pinned, [modelData.id]))
         }
     }
+    Section { text: "Android apps" }
+    RowItem {
+        label: "Waydroid"
+        sub: S.phone.waydroid === "always" ? "Always on" : S.phone.waydroid === "hybrid" ? "Hybrid" : "Only when I use it"
+        onTapped: S.open("waydroid")
+    }
     Section { text: "Older apps" }
     RowItem {
         label: "X11 apps"

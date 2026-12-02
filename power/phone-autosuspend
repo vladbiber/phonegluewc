@@ -1,0 +1,19 @@
+#!/bin/sh
+# phone-autosuspend: with screen_off = deep, sleep once the screen has been off DELAY seconds; power key, RTC and modem wake it
+HOMEDIR=${HOMEDIR:-/home/user}
+STATE=$HOMEDIR/.local/state/phonegluewc/screen
+CONF=$HOMEDIR/.config/phonegluewc/config.conf
+DELAY=${DELAY:-60}
+off=0
+deep() { sed -n 's/^[ \t]*screen_off[ \t]*=[ \t]*//p' "$CONF" 2>/dev/null | tail -n 1 | grep -qx 'deep[ \t]*'; }
+busy() {
+	grep -qs RUNNING /proc/asound/card*/pcm*/sub*/status && return 0
+	mmcli -m any --voice-list-calls 2>/dev/null | grep -qE 'ringing|active|dialing|held'
+}
+while sleep 15; do
+	if [ "$(cat "$STATE" 2>/dev/null)" = 0 ] && deep && ! busy; then off=$((off + 15)); else off=0; fi
+	[ "$off" -lt "$DELAY" ] && continue
+	off=0
+	# block inhibitors (e.g. an open ssh session) win: a refused suspend just retries later
+	systemctl suspend 2>/dev/null
+done
